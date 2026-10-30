@@ -88,6 +88,7 @@ async function ensureSchema() {
         )`);
       await s.query(`ALTER TABLE ev_runs ADD COLUMN IF NOT EXISTS requested_by_id text`);
       await s.query(`ALTER TABLE ev_users ADD COLUMN IF NOT EXISTS admin_email text`);
+      await s.query(`ALTER TABLE ev_run_items ADD COLUMN IF NOT EXISTS dbl_check text`); // "Double check comp" reason, shown red in Approve
       await s.query(`ALTER TABLE ev_users ADD COLUMN IF NOT EXISTS team_view boolean NOT NULL DEFAULT false`); // sees the Team approve queue
       await s.query(`ALTER TABLE ev_runs ADD COLUMN IF NOT EXISTS admin_as text`);
       await s.query(`ALTER TABLE ev_runs ADD COLUMN IF NOT EXISTS approved_in_bot boolean`);

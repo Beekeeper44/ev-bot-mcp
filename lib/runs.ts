@@ -35,7 +35,9 @@ type Run = {
   expires_at: string;
 };
 
-export type SubmitItem = { item_id: string; ev: number; last_comp?: number | null; url?: string | null; note: string; label?: string; img?: string | null; warehouse_ev?: number | null };
+export type SubmitItem = { item_id: string; ev: number; last_comp?: number | null; url?: string | null; note: string; label?: string; img?: string | null; warehouse_ev?: number | null; dbl_check?: string | null };
+/** "Double check comp" reason from the card popup (red Card Ladder confidence + CL 15%+ off the old EV); short plain text */
+const dbl = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : null);
 
 const newId = () => "ev_" + randomBytes(5).toString("hex");
 const hoursFromNow = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
@@ -53,7 +55,7 @@ function cleanItem(it: SubmitItem): SubmitItem {
   const e = validateEv(it.ev);
   if (e) throw new Error(`${it.label || it.item_id}: ${e}`);
   try {
-    return { ...it, ev: r2(Number(it.ev)), ...cleanExtras(it) };
+    return { ...it, ev: r2(Number(it.ev)), ...cleanExtras(it), dbl_check: dbl(it.dbl_check) };
   } catch (err) {
     throw new Error(`${it.label || it.item_id}: ${(err as Error).message}`);
   }
@@ -79,12 +81,13 @@ async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): P
 
 async function insertItems(runId: string, items: SubmitItem[]) {
   await q(
-    `INSERT INTO ev_run_items (run_id, item_id, warehouse_ev, previous_ev, prev_source, new_ev, label, img, last_comp, comp_url, note)
-     SELECT $1, t.item_id, t.wev, t.wev, 'warehouse', t.ev, t.label, t.img, t.lc, t.url, t.note
-     FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::text[], $6::text[], $7::numeric[], $8::text[], $9::text[])
-       AS t(item_id, wev, ev, label, img, lc, url, note)`,
+    `INSERT INTO ev_run_items (run_id, item_id, warehouse_ev, previous_ev, prev_source, new_ev, label, img, last_comp, comp_url, note, dbl_check)
+     SELECT $1, t.item_id, t.wev, t.wev, 'warehouse', t.ev, t.label, t.img, t.lc, t.url, t.note, t.dbl
+     FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::text[], $6::text[], $7::numeric[], $8::text[], $9::text[], $10::text[])
+       AS t(item_id, wev, ev, label, img, lc, url, note, dbl)`,
     [runId, items.map((i) => i.item_id), items.map((i) => i.warehouse_ev ?? null), items.map((i) => i.ev), items.map((i) => i.label ?? null),
-     items.map((i) => i.img ?? null), items.map((i) => i.last_comp ?? null), items.map((i) => i.url ?? null), items.map((i) => i.note)]
+     items.map((i) => i.img ?? null), items.map((i) => i.last_comp ?? null), items.map((i) => i.url ?? null), items.map((i) => i.note),
+     items.map((i) => dbl(i.dbl_check))]
   );
 }
 const fromRow = (r: CardRow, ev: number, x: EvExtras): SubmitItem => ({ item_id: r.item_id, ev, ...x, label: label(r), img: r.front_slab_picture_url, warehouse_ev: r.estimated_value });
@@ -210,7 +213,7 @@ export async function submitTasks(input: { items: SubmitItem[]; actor: Actor; dr
 /** Search screen: one value for every selected card. */
 export async function runSelection(input: {
   filters: CardFilters; post_filters?: PostFilters; target_ev: number | null; note: string; last_comp?: number | null; url?: string | null;
-  values?: Record<string, { ev?: number | null; last_comp?: number | null }>; // per-card overrides typed on the tiles
+  values?: Record<string, { ev?: number | null; last_comp?: number | null; dbl_check?: string | null }>; // per-card overrides typed on the tiles
   item_ids: string[]; queries?: CardFilters[]; dry_run?: boolean; actor: Actor;
 }) {
   need(input.actor, "editor", "submitting estimates");
@@ -242,7 +245,7 @@ export async function runSelection(input: {
   const dry = config.dryRun() || input.dry_run;
   const items = chosen.map((r) => {
     const lc = vals[r.item_id]?.last_comp;
-    return fromRow(r, evFor(r.item_id)!, { ...x, last_comp: lc != null ? r2(Number(lc)) : x.last_comp });
+    return { ...fromRow(r, evFor(r.item_id)!, { ...x, last_comp: lc != null ? r2(Number(lc)) : x.last_comp }), dbl_check: dbl(vals[r.item_id]?.dbl_check) };
   });
   const id = await createRun("set", input.actor, items, { filters: input.filters, post: input.post_filters, queries: input.queries, target, note: x.note, dry });
   const res = dry ? await finishDry(id, chosen.length) : await submitRun(id, input.actor);
@@ -323,7 +326,7 @@ export async function approvalQueue(limit = 2000, userId: string | null = null) 
     `SELECT i.run_id, i.item_id, i.label, i.img, i.new_ev, i.last_comp, i.comp_url, i.note, i.previous_ev, i.estimate_id,
             CASE WHEN i.status='approving' THEN 'approve_failed' ELSE i.status END AS status, i.approve_error,
             coalesce(i.submitted_by, r.requested_by) AS submitted_by, r.requested_by_id AS submitted_by_id,
-            coalesce(i.submitted_at, i.updated_at) AS submitted_at
+            coalesce(i.submitted_at, i.updated_at) AS submitted_at, i.dbl_check
      FROM ev_run_items i JOIN ev_runs r ON r.id=i.run_id
      WHERE ${QUEUED} AND r.action IN ('set','tasks') AND ($2::text IS NULL OR r.requested_by_id=$2)
      ORDER BY coalesce(i.submitted_at, i.updated_at) LIMIT $1`,

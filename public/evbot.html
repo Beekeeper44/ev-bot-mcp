@@ -470,6 +470,16 @@ dialog:has(.artbl){max-width:680px!important;width:min(680px,94vw)!important}
 .tswitch input:disabled+span{opacity:.6}
 .tswitch i{font-style:normal;font-size:12px;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){.tswitch span,.tswitch span::after{transition:none}}
+.info .infoedit.dblcheck{border-color:#e5484d!important;box-shadow:0 0 0 1px #e5484d inset;background:color-mix(in srgb,#e5484d 7%,transparent)}
+#ieFlag{grid-column:1 / -1;color:#e5484d;font-size:13px;line-height:1.4;padding:6px 10px;border:1px solid #e5484d;border-radius:8px;background:color-mix(in srgb,#e5484d 10%,transparent)}
+#ieFlag b{font-weight:800}
+tr.dblrow td{background:color-mix(in srgb,#e5484d 9%,transparent)}
+tr.dblrow td:first-child{box-shadow:inset 3px 0 0 #e5484d}
+.dblnote{margin-top:4px;color:#e5484d;font-size:12px;line-height:1.35}
+.dblask{color:#e5484d;border:1px solid #e5484d;border-radius:8px;padding:8px 10px;background:color-mix(in srgb,#e5484d 8%,transparent)}
+.dblask ul{margin:6px 0 6px 18px;padding:0}
+.dblask li{margin:3px 0}
+.dblask li span{font-size:12px;opacity:.9}
 </style>
 </head>
 <body>
@@ -1334,6 +1344,41 @@ function infoGo(id,step){
   const next=list[j]; const pg=Math.floor(j/PAGE); if(S.page!==pg){ S.page=pg; }
   render(); showInfo(next.item_id); return true;
 }
+/* Double check comp: Card Ladder confidence is red (2 or lower) AND the CL value is 15%+ away from the old EV.
+   The edit box turns red, and confirming a typed (or Card Ladder) EV asks "Is this EV validated?" first. */
+const CLFLAG=new Map(), CLOK=new Set();
+function flagOf(id,r){
+  if(!(r&&r.ok)) return null; const c=Number(r.confidence); if(!(Number.isFinite(c)&&c<=2)) return null;
+  const card=((S&&S.matched)||[]).find(x=>x.item_id===id)||{}, old=Number(card.ev||0), cl=Number(r.value||0);
+  if(!(old>0&&cl>0)) return null; const pct=Math.round((cl-old)/old*100); if(Math.abs(pct)<15) return null;
+  return {conf:c,cl,old,pct,name:card.player_name||"this card"};
+}
+function paintFlag(id,r){
+  const d=$("#info"); if(!d||d.dataset.card!==id) return;
+  const f=flagOf(id,r); if(f) CLFLAG.set(id,f); else CLFLAG.delete(id);
+  const box=d.querySelector(".infoedit"); if(!box) return;
+  box.classList.toggle("dblcheck",!!f);
+  let b=box.querySelector("#ieFlag");
+  if(!f){ if(b) b.remove(); return; }
+  if(!b){ b=document.createElement("div"); b.id="ieFlag"; b.setAttribute("role","alert"); box.prepend(b); }
+  b.innerHTML=`⚠ <b>Double check comp</b> · Card Ladder confidence ${f.conf}/5 and CL ${money2(f.cl)} is ${Math.abs(f.pct)}% ${f.pct<0?"below":"above"} the old EV ${money2(f.old)}.`;
+}
+/* short reason that travels with the submit and shows red in Approve */
+const dblText=id=>{ const f=CLFLAG.get(id); return f?`CL confidence ${f.conf}/5 · CL ${money2(f.cl)} is ${Math.abs(f.pct)}% ${f.pct<0?"below":"above"} old EV ${money2(f.old)}`:null; };
+/* returns true when it's fine to save: not flagged, nothing typed, already confirmed, or the person confirms now */
+async function confirmFlag(id){
+  const f=CLFLAG.get(id), ev=$("#ieEv"); if(!f||!ev) return true;
+  const t=ev.value.replace(/[$,\s]/g,""); if(t===""||!isMoney(t)) return true;
+  const key=id+"|"+t; if(CLOK.has(key)) return true;
+  const card=((S&&S.matched)||[]).find(x=>x.item_id===id), o=S.over.get(id)||{};
+  const prevEv=o.ev, prevFinal=o.final; infoSave(id); const v=card?evOf(card):num(t); // what will actually be submitted
+  const ok=await ask({title:"Double check comp",
+    body:`<b>New EV ${v!=null?money2(v):"$"+esc(t)}</b> for ${esc(f.name)}.<br><br>Card Ladder confidence is <b style="color:#e5484d">${f.conf}/5</b>, and the CL value ${money2(f.cl)} is <b style="color:#e5484d">${Math.abs(f.pct)}% ${f.pct<0?"below":"above"}</b> the old EV ${money2(f.old)}.<br><br>Is this EV validated?`,
+    yes:"Confirm EV"});
+  if(ok){ CLOK.add(key); return true; }
+  if(prevEv===undefined){ const o2=S.over.get(id); if(o2){ delete o2.ev; delete o2.final; } } else { o.ev=prevEv; o.final=prevFinal; S.over.set(id,o); }
+  ev.focus(); ev.select(); return false;
+}
 /* Card Ladder inside the card popup: looks up this card's cert as soon as it opens (cached per cert + grader) */
 const CL_CACHE=new Map();
 async function infoCl(id){
@@ -1343,7 +1388,8 @@ async function infoCl(id){
     box.classList.toggle("ok",!!(r&&r.ok));
     box.innerHTML=!r?`<span class="spin"></span><span class="note">Looking up…</span>`:r.ok?`<span>${money2(r.value)}</span>`+clBadgeHtml(r.confidence):!r.configured?`—<span class="note">Card Ladder not connected yet</span>`:`—<span class="note">${esc((r.status?`HTTP ${r.status} `:"")+(r.error||"No CL value").slice(0,60))}</span>`;
     use.disabled=!(r&&r.ok); use.dataset.v=r&&r.ok?r.value:"";
-    const sb=d.querySelector("#ieSale"); if(sb) sb.innerHTML=clSaleHtml(r&&r.ok?r.last_sale:null,r&&r.ok?r.confidence:null,r&&r.ok?{old:((S&&S.matched||[]).find(c=>c.item_id===id)||{}).ev,cl:r.value}:null); };
+    const sb=d.querySelector("#ieSale"); if(sb) sb.innerHTML=clSaleHtml(r&&r.ok?r.last_sale:null,r&&r.ok?r.confidence:null,r&&r.ok?{old:((S&&S.matched||[]).find(c=>c.item_id===id)||{}).ev,cl:r.value}:null);
+    paintFlag(id,r); };
   if(!cert){ box.classList.remove("ok"); box.innerHTML=`<span class="note">No cert on this card</span>`; use.disabled=true; const sb=d.querySelector("#ieSale"); if(sb) sb.innerHTML=clSaleHtml(null); return; }
   if(CL_CACHE.has(k)) return paint(CL_CACHE.get(k));
   paint(null);
@@ -1409,7 +1455,8 @@ function showInfo(id){
   const u=$("#infoUse"); if(u) u.onclick=()=>{d.close();S.target=Math.round(r.ev*100)/100;recompute(true)};
   $("#infoPrev").onclick=()=>{ if(infoSave(id)) infoGo(id,-1); };
   $("#infoNext").onclick=()=>{ if(infoSave(id)) infoGo(id,1); };
-  const ok=$("#ieOk"); if(ok) ok.onclick=()=>{ const ev=$("#ieEv"); if(ev&&ev.value.trim()===""&&!(S.target!=null&&validTarget(S.target))){ ev.classList.add("need"); ev.focus(); return; }
+  const ok=$("#ieOk"); if(ok) ok.onclick=async()=>{ const ev=$("#ieEv"); if(ev&&ev.value.trim()===""&&!(S.target!=null&&validTarget(S.target))){ ev.classList.add("need"); ev.focus(); return; }
+    if(!(await confirmFlag(id))) return;
     if(!infoSave(id)) return; S.selected.add(id); if(!infoGo(id,1)){ render(); showInfo(id); const sb2=$("#infoSubmit"); if(sb2) sb2.focus(); } };
   const sb=$("#infoSubmit"); if(sb) sb.onclick=()=>{ if(!infoSave(id)) return; d.close(); render(); setTimeout(()=>$("#confirmBtn").click(),50); };
   d.dataset.card=id;
@@ -1419,8 +1466,8 @@ function showInfo(id){
     infoCl(id); }
   d.onkeydown=e=>{
     if(e.key==="Enter"&&(e.target.id==="ieCert"||e.target.id==="ieGr")){ e.preventDefault(); infoCl(id); return; }
-    if(e.key==="ArrowRight"){ e.preventDefault(); if(infoSave(id)) infoGo(id,1); }
-    else if(e.key==="ArrowLeft"){ e.preventDefault(); if(infoSave(id)) infoGo(id,-1); }
+    if(e.key==="ArrowRight"){ e.preventDefault(); confirmFlag(id).then(go=>{ if(go&&infoSave(id)) infoGo(id,1); }); }
+    else if(e.key==="ArrowLeft"){ e.preventDefault(); confirmFlag(id).then(go=>{ if(go&&infoSave(id)) infoGo(id,-1); }); }
     else if(e.key==="Enter"&&ok&&!e.shiftKey){ e.preventDefault(); ok.click(); }
   };
   d.onclose=()=>{ if(S) render(); };
@@ -1569,10 +1616,10 @@ async function run(sel,dry){
     for(const [bi,part] of batches.entries()){
       if(batches.length>1) $("#barmsg").innerHTML=`<span class="spin"></span>${dry?"Dry run":"Writing to admin"}… batch ${bi+1} of ${batches.length} (${sel.length.toLocaleString()} cards) — keep this tab open`;
       got.push(S.scope==="tasks"
-      ? await api("submit-tasks",{dry_run:dry,include_copies:!!S.withCopies,items:part.map(r=>({item_id:r.item_id,ev:evOf(r),last_comp:lcSend(r),url:S.url||null,note:S.note.trim()}))})
+      ? await api("submit-tasks",{dry_run:dry,include_copies:!!S.withCopies,items:part.map(r=>({item_id:r.item_id,ev:evOf(r),last_comp:lcSend(r),url:S.url||null,note:S.note.trim(),dbl_check:dblText(r.item_id)}))})
       : await api("apply",{filters:S.filters,queries:S.queries,post_filters:S.post,target_ev:T,
           // every card whose value differs from the panel (typed on a tile, or an Arena slab's % of the PSA price) goes as its own value
-          values:Object.fromEntries(part.filter(r=>S.over.has(r.item_id)||evOf(r)!==T||(r.last_comp===null&&S.lastComp==="")).map(r=>{const o=S.over.get(r.item_id)||{}; return [r.item_id,{ev:evOf(r),last_comp:o.lc!==""&&o.lc!=null?num(o.lc):(r.last_comp===null&&S.lastComp===""?evOf(r):null)}];})),
+          values:Object.fromEntries(part.filter(r=>S.over.has(r.item_id)||evOf(r)!==T||(r.last_comp===null&&S.lastComp==="")||CLFLAG.has(r.item_id)).map(r=>{const o=S.over.get(r.item_id)||{}; return [r.item_id,{ev:evOf(r),last_comp:o.lc!==""&&o.lc!=null?num(o.lc):(r.last_comp===null&&S.lastComp===""?evOf(r):null),dbl_check:dblText(r.item_id)}];})),
           note:S.note.trim(),last_comp:S.lastComp===""?null:Number(S.lastComp),url:S.url||null,item_ids:part.map(r=>r.item_id),dry_run:dry}));
     }
     res=mergeRes(got);
@@ -1804,9 +1851,9 @@ function renderApprovals(){
     <div class="qhead"><div>${canTeamQ()?`<span class="aqseg" role="group" aria-label="Whose cards"><button type="button" class="btn ${A.scope!=="all"?"go":""}" data-aq="mine" aria-pressed="${A.scope!=="all"}">Me</button><button type="button" class="btn ${A.scope==="all"?"go":""}" data-aq="all" aria-pressed="${A.scope==="all"}">Team</button></span> `:""}<b>${A.rows.length}</b> ${A.scope==="all"&&canTeamQ()?"":"of your "}submitted ${A.rows.length===1?"card":"cards"} waiting for approval <span class="dim small">· ${money(total)} total</span> <button class="btn link" id="aRefresh" type="button">Refresh</button></div>
       ${canA?`<label class="small" style="display:flex;gap:6px;align-items:center"><b>Approve note</b><input id="aNote" value="${esc(A.note??window.APPROVE_NOTE)}" style="padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text)"></label>`:`<span class="dim small">Only approvers can approve. You can withdraw your own submits.</span>`}</div>
     ${A.rows.length?`<div class="qwrap"><table class="qtbl"><thead><tr><th><input type="checkbox" id="aAll" ${A.rows.every(r=>A.sel.has(r.item_id))?"checked":""} aria-label="Select all"></th><th></th><th>card</th><th>live now</th><th>new EV</th><th>last comp</th><th>note</th><th>submitted</th><th></th></tr></thead><tbody>
-      ${A.rows.map(r=>`<tr data-id="${esc(r.item_id)}"><td><input type="checkbox" data-sel ${A.sel.has(r.item_id)?"checked":""}></td>
+      ${A.rows.map(r=>`<tr data-id="${esc(r.item_id)}" class="${r.dbl_check?"dblrow":""}"><td><input type="checkbox" data-sel ${A.sel.has(r.item_id)?"checked":""}></td>
         <td>${r.img?`<img class="th" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:""}</td>
-        <td><div class="nm">${esc((r.label||r.item_id).split(" · ").slice(1).join(" · "))}</div><div class="sub">AC ${esc((r.label||"").split(" · ")[0])} · <a href="https://admin.arenaclub.com/cards/${esc(r.item_id)}/estimate-value" target="_blank" rel="noopener">admin ↗</a></div></td>
+        <td><div class="nm">${esc((r.label||r.item_id).split(" · ").slice(1).join(" · "))}</div><div class="sub">AC ${esc((r.label||"").split(" · ")[0])} · <a href="https://admin.arenaclub.com/cards/${esc(r.item_id)}/estimate-value" target="_blank" rel="noopener">admin ↗</a></div>${r.dbl_check?`<div class="dblnote">⚠ <b>Double check comp</b> · ${esc(r.dbl_check)}</div>`:""}</td>
         <td class="sub">${r.previous_ev!=null?money2(r.previous_ev):"—"}</td>
         <td><b>${money2(r.new_ev)}</b>${r.previous_ev>0?` <span class="${Number(r.new_ev)>=Number(r.previous_ev)?"up":"down"} small">${pct(Number(r.previous_ev),Number(r.new_ev))>=0?"+":""}${pct(Number(r.previous_ev),Number(r.new_ev))}%</span>`:""}</td>
         <td>${r.last_comp!=null?money2(r.last_comp):"—"}</td><td class="sub">${esc(r.note||"")}${r.comp_url?` · <a href="${esc(r.comp_url)}" target="_blank" rel="noopener">link</a>`:""}</td>
@@ -1832,9 +1879,10 @@ function renderAbar(){
 async function doApprove(ids,all){
   const rows=all?A.rows:A.rows.filter(r=>ids.includes(r.item_id)), dry=$("#adry").checked, note=((A.note??window.APPROVE_NOTE)||"").trim();
   const total=rows.reduce((a,r)=>a+Number(r.new_ev||0),0);
-  const ok=await ask({title:`Approve ${rows.length} ${rows.length===1?"estimate":"estimates"}?`,
-    body:`${dry?"<b>Dry run:</b> nothing is written.<br><br>":""}These values go <b>live</b> in admin (total ${money(total)}).<br><b>Approve note:</b> ${esc(note)}<br>You can undo this afterward from Recent runs.`,
-    yes:dry?"Run dry run":"Yes, approve"});
+  const flagged=rows.filter(r=>r.dbl_check);
+  const ok=await ask({title:flagged.length?`Double check comp — ${flagged.length} of ${rows.length}`:`Approve ${rows.length} ${rows.length===1?"estimate":"estimates"}?`,
+    body:`${flagged.length?`<div class="dblask"><b>${flagged.length} ${flagged.length===1?"card was":"cards were"} flagged “Double check comp”</b> (red Card Ladder confidence and CL 15%+ from the old EV):<ul>${flagged.slice(0,6).map(r=>`<li>${esc((r.label||r.item_id).split(" · ").slice(1).join(" · "))} — new EV <b>${money2(r.new_ev)}</b><br><span>${esc(r.dbl_check)}</span></li>`).join("")}${flagged.length>6?`<li>…and ${flagged.length-6} more</li>`:""}</ul><b>Are these EVs validated?</b></div><br>`:""}${dry?"<b>Dry run:</b> nothing is written.<br><br>":""}These values go <b>live</b> in admin (total ${money(total)}).<br><b>Approve note:</b> ${esc(note)}<br>You can undo this afterward from Recent runs.`,
+    yes:flagged.length?(dry?"Validated — run dry run":"Validated — approve"):(dry?"Run dry run":"Yes, approve")});
   if(!ok) return;
   $("#amsg").innerHTML=`<span class="spin"></span>${dry?"Dry run":"Approving"}… ${rows.length} cards`; $("#aall").disabled=$("#aselBtn").disabled=true;
   let res; const B=window.MAX_ITEMS||250, idList=rows.map(r=>r.item_id), parts=chunks(idList,B), got=[];

@@ -259,7 +259,7 @@ export async function POST(req: Request, ctx: Ctx) {
               filters: (body.filters ?? {}) as CardFilters,
               post_filters: (body.post_filters ?? {}) as PostFilters,
               target_ev: body.target_ev === null || body.target_ev === undefined || body.target_ev === "" ? null : Number(body.target_ev),
-              values: (body.values ?? undefined) as Record<string, { ev?: number | null; last_comp?: number | null }> | undefined,
+              values: (body.values ?? undefined) as Record<string, { ev?: number | null; last_comp?: number | null; dbl_check?: string | null }> | undefined,
               note: str("note"),
               last_comp: body.last_comp === null || body.last_comp === undefined || body.last_comp === "" ? null : Number(body.last_comp),
               url: body.url ? String(body.url) : null,
