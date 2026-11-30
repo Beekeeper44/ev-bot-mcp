@@ -480,6 +480,11 @@ tr.dblrow td:first-child{box-shadow:inset 3px 0 0 #e5484d}
 .dblask ul{margin:6px 0 6px 18px;padding:0}
 .dblask li{margin:3px 0}
 .dblask li span{font-size:12px;opacity:.9}
+.taglist.kinds li.khead{position:sticky;top:0;z-index:1;display:flex;gap:6px;justify-content:flex-end;padding:4px 6px;background:var(--bg,#0b120b);border-bottom:1px solid var(--line)}
+.taglist.kinds li.khead button{all:unset;cursor:pointer;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:3px 8px;border-radius:6px;color:var(--dim)}
+.taglist.kinds li.khead button:first-child{margin-right:auto}
+.taglist.kinds li.khead button:hover,.taglist.kinds li.khead button:focus-visible{color:var(--go);outline:1px solid var(--go)}
+.taglist.kinds li.khead button[aria-pressed="true"]{color:#06120a;background:var(--go)}
 </style>
 </head>
 <body>
@@ -1067,6 +1072,10 @@ async function pollMarks(){
 liveMarksT=setInterval(pollMarks,15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) pollMarks(); });
 /* the orange versions list — its own function so the live check can redraw just this part */
+/* versions list sort (click the column headers): "group" = same card's grades together, biggest groups first (default);
+   "copies" = most copies first (click again: fewest first); "name" = A→Z. Remembered in this browser. */
+let VSORT=(()=>{try{const v=JSON.parse(localStorage.getItem("evbot_vsort")||"null"); if(v&&["group","copies","name"].includes(v.k)) return v;}catch{} return {k:"group",d:-1};})();
+function setVsort(k){ VSORT=VSORT.k===k&&k!=="group"?{k,d:-VSORT.d}:{k,d:k==="name"?1:-1}; try{localStorage.setItem("evbot_vsort",JSON.stringify(VSORT))}catch{}; const box=$("#versionsBox"); if(box&&S){ box.innerHTML=versionsHtml(S.rows.filter(r=>S.selected.has(r.item_id)),false); bindVersions(); } }
 function versionsHtml(sel,locked){
   if(!S||locked||S.scope==="tasks") return "";
   return (()=>{
@@ -1084,18 +1093,25 @@ function versionsHtml(sel,locked){
       // same card's grades sit together: groups by total copies, then best grade first inside a group
       const gnum=k=>{const x=kOf.get(k); return x?Number(String(x.g).split(" ").pop())||0:0;};
       const tot=c=>[...byCard.get(c).values()].reduce((a,n)=>a+n,0);
-      const order=[...cnt.keys()].sort((a,b)=>{const ca=(kOf.get(a)||{}).c, cb=(kOf.get(b)||{}).c; if(ca!==cb) return (tot(cb)-tot(ca))||String(ca).localeCompare(String(cb)); return gnum(b)-gnum(a);});
+      const grouped=(a,b)=>{const ca=(kOf.get(a)||{}).c, cb=(kOf.get(b)||{}).c; if(ca!==cb) return (tot(cb)-tot(ca))||String(ca).localeCompare(String(cb)); return gnum(b)-gnum(a);};
+      const order=[...cnt.keys()].sort(VSORT.k==="copies"?(a,b)=>((cnt.get(a)-cnt.get(b))*VSORT.d)||grouped(a,b)
+        :VSORT.k==="name"?(a,b)=>String(a).localeCompare(String(b))*VSORT.d:grouped);
+      const arrow=k=>VSORT.k===k?(k==="group"?" ●":VSORT.d<0?" ▼":" ▲"):"";
+      const head=`<li class="khead"><button type="button" data-vsort="name" aria-pressed="${VSORT.k==="name"}" title="Sort A→Z (click again for Z→A)">card${arrow("name")}</button><button type="button" data-vsort="group" aria-pressed="${VSORT.k==="group"}" title="Same card's grades together, biggest groups first">grouped${arrow("group")}</button><button type="button" data-vsort="copies" aria-pressed="${VSORT.k==="copies"}" title="Most copies first (click again for fewest first)">copies${arrow("copies")}</button></li>`;
       const selN=k=>sel.filter(r=>cardKey(r)===k).length;
       const open=!S.kind||S.kindOpen;
       return `<div class="warn versions">
         ${S.kind
           ?`<div class="focusbar"><button class="btn" type="button" id="kindAll">← Back to all ${cnt.size} versions</button><span>Showing only <b>${esc(S.kind)}</b> · ${S.rows.length} ${S.rows.length===1?"copy":"copies"}</span><button class="btn link" type="button" id="kindToggle">${open?"Hide list":"Pick another version"}</button></div>`
           :`<b>${cnt.size} different versions of this card matched.</b>${dupVersions.length||multiGrade.length?` <span class="dupsum">${dupVersions.length?`<b>${dupVersions.reduce((a,[,n])=>a+n,0)}</b> cards are duplicates (${dupVersions.length} ${dupVersions.length===1?"version":"versions"} with 2+ copies)`:""}${dupVersions.length&&multiGrade.length?" · ":""}${multiGrade.length?`<b>${multiGrade.length}</b> ${multiGrade.length===1?"card is":"cards are"} in more than one grade`:""}.</span>`:""}${(()=>{const n=[...cnt.keys()].filter(k=>recentOf(base,k)).length; return n?` <span class="didb">✓ ${n} done in the last ${RECENT_DAYS} days</span>`:"";})()} <span class="dim small" id="liveMarks" title="Submits and approvals by anyone show up here every 15 seconds">● live${S.marksAt?` · updated ${new Date(S.marksAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`:""}</span> Click one to work on only those copies — or keep them all and they all get the panel value (type on a tile for a different one).`}
-        ${open?`<ul class="taglist kinds">${S.kind?`<li><button type="button" class="kindpick" data-kind=""><span>← All versions</span><span>${base.length}</span></button></li>`:""}${order.map(k=>`<li><button type="button" class="kindpick ${k===S.kind?"on":""} ${recentOf(base,k)?"did":""}" data-kind="${esc(k)}" aria-pressed="${k===S.kind}"><span>${recentOf(base,k)?recentBadge(recentOf(base,k))+" ":""}${esc(k)}${cnt.get(k)>1?` <span class="dupb" title="${cnt.get(k)} copies of this card in this grade">${cnt.get(k)} copies</span>`:""}${otherGrades(k).length?` <span class="gradeb" title="The same card in other grades">also ${otherGrades(k).map(([g,n])=>`${esc(g)}${n>1?" ×"+n:""}`).join(", ")}</span>`:""}</span><span>${!S.kind&&selN(k)!==cnt.get(k)?`${selN(k)} of ${cnt.get(k)}`:cnt.get(k)}</span></button></li>`).join("")}</ul>`:""}
+        ${open?`<ul class="taglist kinds">${head}${S.kind?`<li><button type="button" class="kindpick" data-kind=""><span>← All versions</span><span>${base.length}</span></button></li>`:""}${order.map(k=>`<li><button type="button" class="kindpick ${k===S.kind?"on":""} ${recentOf(base,k)?"did":""}" data-kind="${esc(k)}" aria-pressed="${k===S.kind}"><span>${recentOf(base,k)?recentBadge(recentOf(base,k))+" ":""}${esc(k)}${cnt.get(k)>1?` <span class="dupb" title="${cnt.get(k)} copies of this card in this grade">${cnt.get(k)} copies</span>`:""}${otherGrades(k).length?` <span class="gradeb" title="The same card in other grades">also ${otherGrades(k).map(([g,n])=>`${esc(g)}${n>1?" ×"+n:""}`).join(", ")}</span>`:""}</span><span>${!S.kind&&selN(k)!==cnt.get(k)?`${selN(k)} of ${cnt.get(k)}`:cnt.get(k)}</span></button></li>`).join("")}</ul>`:""}
       </div>`; })()||"";
 }
 function bindVersions(){
-  bindVersions();
+  document.querySelectorAll(".kindpick").forEach(b=>b.onclick=()=>{ S.kind=b.dataset.kind||null; S.kindOpen=false; S.page=0; recompute(true); });
+  const ka=$("#kindAll"); if(ka) ka.onclick=()=>{ S.kind=null; S.kindOpen=false; S.page=0; recompute(true); };
+  const kt=$("#kindToggle"); if(kt) kt.onclick=()=>{ S.kindOpen=!S.kindOpen; render(); };
+  document.querySelectorAll("[data-vsort]").forEach(b=>b.onclick=()=>setVsort(b.dataset.vsort));
 }
 function render(){
   if(!S){return}
@@ -1544,9 +1560,7 @@ function bindSummary(){
     ei.oninput=()=>{const pos=ei.selectionStart;const v=ei.value.replace(/[$,\s]/g,"");S.target=v===""?null:Number(v);if(!Number.isFinite(S.target))S.target=null;recompute(true);const x=$("#evIn");x.focus();x.setSelectionRange(pos,pos)};
   }
 
-  document.querySelectorAll(".kindpick").forEach(b=>b.onclick=()=>{ S.kind=b.dataset.kind||null; S.kindOpen=false; S.page=0; recompute(true); });
-  const ka=$("#kindAll"); if(ka) ka.onclick=()=>{ S.kind=null; S.kindOpen=false; S.page=0; recompute(true); };
-  const kt=$("#kindToggle"); if(kt) kt.onclick=()=>{ S.kindOpen=!S.kindOpen; render(); };
+  bindVersions();
   const cc=$("#clCert"); if(cc){ cc.oninput=()=>{S.clCert=cc.value.replace(/\D+/g,"");}; cc.onchange=()=>lookupCl(); cc.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); lookupCl(); } }; }
   const cg=$("#clGrader"); if(cg) cg.onchange=()=>{ S.clGrader=cg.value; if(S.clCert) lookupCl(); };
   const cu=$("#clUse"); if(cu) cu.onclick=()=>{ if(S.clValue==null) return; S.target=S.clValue; recompute(false); const e=$("#evIn"); if(e){ e.classList.remove("flashbox"); void e.offsetWidth; e.classList.add("flashbox"); } };
