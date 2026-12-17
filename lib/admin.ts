@@ -125,7 +125,14 @@ function contextFrom(src: unknown): Partial<CardContext> {
 /** cardTypeId / parallelId / grade / gradingCompany for a card, from admin's card record. */
 export async function cardContext(session: AdminSession, itemId: string): Promise<CardContext> {
   const res = await fetch(url(config.evCardPath(), itemId), { method: "GET", headers: headers(session.accessToken) });
-  if (!res.ok) throw new Error(`Couldn't load the card from admin (${res.status}).`);
+  if (!res.ok) {
+    // say WHY admin refused: 403 st-mfa = the login needs two-step sign-in; other 401/403 = admin doesn't accept this login
+    const body = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    const why = /mfa/i.test(body) ? " — this admin login requires two-step sign-in (MFA): set ADMIN_SESSION_MFA_DONE=true in Vercel and redeploy"
+      : res.status === 401 || res.status === 403 ? " — admin didn't accept this person's login: in Users, click “test” on their row, then “link by admin email”"
+      : "";
+    throw new Error(`Couldn't load the card from admin (${res.status})${why}.${body ? ` Admin said: ${body}` : ""}`);
+  }
   const ctx = contextFrom(await res.json());
   const missing = CTX_KEYS.filter((k) => k !== "parallelId" && (ctx as Record<string, unknown>)[k] === undefined);
   if (missing.length) throw new Error(`The card record has no ${missing.join(", ")}. Set EV_CARD_PATH to a call that returns them.`);
@@ -303,7 +310,10 @@ export async function adminAccess(adminUserId: string): Promise<{ ok: boolean; s
       body: JSON.stringify({ where: { cardId: { equals: "00000000-0000-0000-0000-000000000000" } }, limit: 1, offset: 0 }),
     });
     if (res.ok) return { ok: true, status: res.status };
-    return { ok: false, status: res.status, error: (await res.text()).slice(0, 200) };
+    const t = (await res.text()).slice(0, 800);
+    // admin checks a tenant claim on every session: ev-bot's minted session has to carry the same one admin's own login has
+    const hint = /arena-admin-tenant/.test(t) ? ` → The session is in the wrong tenant (${config.sessionTenantId()}). Admin's tenant is arena-admin: set ADMIN_SESSION_TENANT_ID=arena-admin in Vercel (or remove it) and redeploy.` : "";
+    return { ok: false, status: res.status, error: t + hint };
   } catch (e) {
     return { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
   } finally {

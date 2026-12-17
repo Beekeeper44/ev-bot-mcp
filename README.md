@@ -20,6 +20,8 @@ Everyone signs in with their own work email and password. Each person's writes g
 
 **First admin:** set `SETUP_CODE` in Vercel, deploy, open the site, and create your account with the code. It links to your admin login automatically. Remove `SETUP_CODE` afterward.
 
+**403 "invalid claim … arena-admin-tenant":** admin only accepts sessions in its own tenant, `arena-admin` (the `tId` in an admin access token). ev-bot now mints sessions there by default. If `ADMIN_SESSION_TENANT_ID` is set in Vercel to anything else (e.g. `public`), change it to `arena-admin` or delete it, then redeploy and **test** in Users.
+
 **Two-step sign-in (MFA) in admin:** if **test** shows HTTP 403 `st-mfa … MFA requirement for auth is not completed`, that person's admin account requires MFA. Set `ADMIN_SESSION_MFA_DONE=true` so the sessions ev-bot mints count as MFA-complete; ev-bot's own password sign-in is then what protects their admin access through ev-bot.
 
 **Linking to admin (Users tab):** **link by admin email** — enter the email the person signs in to *admin* with (it can differ from their ev-bot email, e.g. `jensen@precisionlabeling.com`). ev-bot finds every login for that email and keeps the one admin actually accepts. **test** checks a linked login can use the estimate-value endpoints. A failed submit now says why in the bottom bar (e.g. "admin refused this login").

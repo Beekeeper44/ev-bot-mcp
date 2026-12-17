@@ -57,7 +57,8 @@ export const config = {
   // People not linked to their own admin account write through ADMIN_SESSION_USER_ID, with "· by <name>" on the note.
   // Set to false to require every person to be linked.
   sharedSessionFallback: () => (process.env.SHARED_SESSION_FALLBACK ?? "true").toLowerCase() !== "false",
-  sessionTenantId: () => process.env.ADMIN_SESSION_TENANT_ID || "public",
+  // admin sessions live in the "arena-admin" tenant; admin refuses sessions from any other tenant (403 "invalid claim … arena-admin-tenant")
+  sessionTenantId: () => process.env.ADMIN_SESSION_TENANT_ID || "arena-admin",
   sessionMfaDone: () => (process.env.ADMIN_SESSION_MFA_DONE ?? "false").toLowerCase() === "true",
   sessionMfaFactors: () => (process.env.ADMIN_SESSION_MFA_FACTORS || "emailpassword,thirdparty,totp,otp-email,otp-phone,link-email,link-phone").split(",").map((x) => x.trim()).filter(Boolean),
   sessionExtraPayload: (): Record<string, unknown> | undefined => {

@@ -2085,7 +2085,7 @@ function drawUsers(){
         const r=await post("users-relink",{id,email:email.trim()});
         await loadUsers(); out(id).innerHTML=r.can_write?`<span class="small link-own">✓ Linked to ${esc(r.admin_email)} — admin accepts this login, so ${esc(u.name)} can submit and approve.</span>`:`<span class="small" style="color:var(--warn)">${esc(r.note||"Linked, but admin didn't accept the login.")}</span>`; return; }
       if(b.dataset.act==="test"){ o.innerHTML=`<span class="small"><span class="spin"></span>Testing…</span>`; const r=await post("users-test",{id});
-        o.innerHTML=r.ok?`<span class="small link-own">✓ Admin accepts ${esc(u.name)}'s login — submits and approves will work.</span>`:`<span class="small" style="color:var(--warn)">✗ Admin refused ${esc(u.name)}'s login (${r.status?`HTTP ${r.status}`:"not linked"}${r.error?": "+esc(r.error.slice(0,120)):""}). Use “link by admin email” with the email they use in admin, or give them admin permissions there.</span>`; return; }
+        o.innerHTML=r.ok?`<span class="small link-own">✓ Admin accepts ${esc(u.name)}'s login — submits and approves will work.</span>`:`<span class="small" style="color:var(--warn)">✗ Admin refused ${esc(u.name)}'s login (${r.status?`HTTP ${r.status}`:"not linked"}${r.error?": "+esc(r.error.slice(0,900)):""}). Use “link by admin email” with the email they use in admin, or give them admin permissions there.</span>`; return; }
       if(b.dataset.act==="setid"){ const v=prompt(`Admin user ID for ${u.name} (blank to unlink):`,u.admin_user_id||""); if(v===null) return; await post("users-update",{id,admin_user_id:v.trim()}); return loadUsers(); }
     }catch(e){ o.innerHTML=`<span style="color:var(--warn)">${esc(e.message)}</span>`; }
   });
