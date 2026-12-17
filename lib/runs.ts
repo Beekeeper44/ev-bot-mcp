@@ -104,12 +104,10 @@ async function submitRun(runId: string, actor: Actor) {
   try {
     results = await pool(items, config.writeConcurrency(), async (it) => {
       // save what admin has right now (value, last comp, URL, note) so an approved change can be undone exactly
-      const prev: EvSnapshot | undefined = await readEv(session, it.item_id);
-      // last comp is required on the first pass; a card that already has one keeps it
-      const lc = it.last_comp != null ? Number(it.last_comp) : prev?.last_comp ?? null;
-      if (lc == null) {
-        return { ok: false, status: 0, error: prev === undefined ? "Last comp required (couldn't confirm the card already has one)" : "Last comp required: this card has none yet", prev, returnedEv: undefined, submitId: undefined, record: undefined };
-      }
+      // (one retry: admin's history read sometimes fails on the first try)
+      const prev: EvSnapshot | undefined = (await readEv(session, it.item_id)) ?? (await readEv(session, it.item_id));
+      // last comp: the one typed, else the card's own, else the new EV (admin requires one; Alan's rule: no last comp → use the EV)
+      const lc = it.last_comp != null ? Number(it.last_comp) : prev?.last_comp ?? Number(it.new_ev);
       const w = await writeEv(session, it.item_id, Number(it.new_ev), { note: it.note + actor.note_suffix, last_comp: lc, url: it.comp_url }, startedAt);
       return { ...w, prev, lc };
     });
@@ -184,10 +182,8 @@ export async function submitTasks(input: { items: SubmitItem[]; actor: Actor; dr
     if (!t) { gone.push(id); continue; }
     items.push({ ...it, last_comp: it.last_comp ?? t.last_comp, label: label(t), img: t.front_slab_picture_url, warehouse_ev: t.estimated_value });
   }
-  const noLc = items.filter((it) => it.last_comp == null);
-  if (noLc.length) {
-    throw new Error(`Last comp is required for cards that don't have one yet: ${noLc.slice(0, 5).map((i) => i.label).join("; ")}${noLc.length > 5 ? ` and ${noLc.length - 5} more` : ""}.`);
-  }
+  // no last comp anywhere → the new EV goes in as the last comp
+  for (const it of items) if (it.last_comp == null) it.last_comp = it.ev;
   if (!items.length) throw new Error("None of these cards are in the task queue anymore. Refresh.");
   // duplicates: every identical copy in the warehouse gets the same value, last comp, note and URL
   // (a copy that already has an EV gets it replaced)

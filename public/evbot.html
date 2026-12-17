@@ -1049,7 +1049,8 @@ document.addEventListener("click",e=>{ if(e.target.closest("#gridBtn")) toggleGr
 const lcOf=r=>{const o=S.over.get(r.item_id); return o&&o.lc!==""&&o.lc!=null?o.lc:S.lastComp};
 const lcMissing=r=>r.last_comp===null&&(lcOf(r)===""||lcOf(r)==null)&&evOf(r)==null;
 /* no last comp on the card and none typed → the new EV goes in as the last comp */
-const lcSend=r=>{ const lc=lcOf(r); if(lc!==""&&lc!=null) return num(lc); return r.last_comp===null&&evOf(r)!=null?evOf(r):null; };
+/* what goes to admin as the last comp: the one typed, else the card's own ("keep 220"), else the new EV */
+const lcSend=r=>{ const lc=lcOf(r); if(lc!==""&&lc!=null) return num(lc); if(r.last_comp!=null&&Number(r.last_comp)>0) return Number(r.last_comp); return evOf(r)!=null?evOf(r):null; };
 const cardReady=r=>{const v=evOf(r); return v!=null&&validTarget(v)&&!lcMissing(r)&&(lcOf(r)===""||lcOf(r)==null||isMoney(lcOf(r)))};
 /* ---------- render ---------- */
 /* live: every 15 s while results are on screen, pick up submits/approvals made by anyone (last 7 days) */
@@ -1633,7 +1634,7 @@ async function run(sel,dry){
       ? await api("submit-tasks",{dry_run:dry,include_copies:!!S.withCopies,items:part.map(r=>({item_id:r.item_id,ev:evOf(r),last_comp:lcSend(r),url:S.url||null,note:S.note.trim(),dbl_check:dblText(r.item_id)}))})
       : await api("apply",{filters:S.filters,queries:S.queries,post_filters:S.post,target_ev:T,
           // every card whose value differs from the panel (typed on a tile, or an Arena slab's % of the PSA price) goes as its own value
-          values:Object.fromEntries(part.filter(r=>S.over.has(r.item_id)||evOf(r)!==T||(r.last_comp===null&&S.lastComp==="")||CLFLAG.has(r.item_id)).map(r=>{const o=S.over.get(r.item_id)||{}; return [r.item_id,{ev:evOf(r),last_comp:o.lc!==""&&o.lc!=null?num(o.lc):(r.last_comp===null&&S.lastComp===""?evOf(r):null),dbl_check:dblText(r.item_id)}];})),
+          values:Object.fromEntries(part.map(r=>[r.item_id,{ev:evOf(r),last_comp:lcSend(r),dbl_check:dblText(r.item_id)}])), // every card carries its last comp, so admin never has to look it up
           note:S.note.trim(),last_comp:S.lastComp===""?null:Number(S.lastComp),url:S.url||null,item_ids:part.map(r=>r.item_id),dry_run:dry}));
     }
     res=mergeRes(got);
